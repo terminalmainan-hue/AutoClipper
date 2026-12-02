@@ -349,7 +349,7 @@ lang = {"Otomatis": None, "Indonesia": "id", "Inggris": "en"}[lang_label]
 
 st.sidebar.subheader("AI pemilih klip")
 DEFAULT_MODELS = {
-    "Google Gemini": "gemini-2.5-flash",
+    "Google Gemini": "gemini-3.5-flash-lite",
     "Groq": "llama-3.3-70b-versatile",
     "Anthropic Claude": "claude-haiku-5-5",
     "OpenAI": "gpt-4o-mini",
