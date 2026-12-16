@@ -1,3 +1,0 @@
-ffmpeg
-nodejs
-fonts-dejavu-core
