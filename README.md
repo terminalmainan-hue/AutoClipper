@@ -15,6 +15,11 @@ Ubah 1 video panjang menjadi banyak klip Shorts / TikTok / Reels **siap posting*
 - Audio dinormalkan ke standar volume Shorts/TikTok; render paralel agar lebih cepat.
 - Video panjang (>1 jam) aman di batas gratis Groq: transkrip otomatis dipecah.
 - Model AI otomatis pindah ke model cadangan jika satu model sudah tidak tersedia.
+- **Subtitle terjemahan Indonesia** untuk video luar negeri (Indonesia saja / dua bahasa), gaya bahasa
+  santai, gaul, atau formal, plus tabel untuk meninjau & mengedit terjemahan sebelum render. File `.srt` ikut di ZIP.
+- **Voice over Bahasa Indonesia**: suara AI gratis (Ardi pria / Gadis wanita, lewat `edge-tts`) membacakan
+  terjemahan tepat di waktu kalimat aslinya; suara asli tetap terdengar pelan di latar (volume bisa diatur).
+  Aktifkan label *konten AI* saat mengunggah.
 - Halaman **🔥 Cari Video Viral** (YouTube Data API) dengan tombol ✂️ Clip langsung ke clipper.
 - Halaman **💰 Panduan Cuan**: jalur menghasilkan uang yang realistis dan aman hak cipta.
 

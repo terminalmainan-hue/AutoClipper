@@ -594,12 +594,16 @@ def phrase_units(words: list[dict], start: float, end: float, vertical: bool) ->
 
 
 def translate_units(units: list[dict], provider: str, key: str, tone: str, custom_model: str = "",
-                    context: str = "") -> list[dict]:
+                    context: str = "", for_voice: bool = False) -> list[dict]:
     """Terjemahkan frasa subtitle ke bahasa Indonesia dalam satu panggilan AI."""
     if not units:
         return units
     lines = "\n".join(f"{i + 1}. {u['src']}" for i, u in enumerate(units))
     ctx = f"\nTopic / context of the video: {context}" if context else ""
+    voice_rule = ("\n- IMPORTANT: every line will also be READ ALOUD as an Indonesian voice-over that must fit "
+                  "the original timing. Use roughly the same number of syllables as the original line or fewer; "
+                  "choose short everyday words; write numbers as words people say; no abbreviations or emojis."
+                  if for_voice else "")
     prompt = f"""You are a professional subtitle translator for viral short videos in Indonesia.
 Translate each numbered subtitle line into {TONES.get(tone, list(TONES.values())[0])}.{ctx}
 
@@ -609,7 +613,7 @@ RULES:
   translation inside its own line (do not move words between lines more than necessary).
 - Keep it SHORT and easy to read in under 3 seconds. Natural spoken Indonesian, not word-for-word.
 - Translate idioms and jokes by meaning. Keep names, brands, places and numbers.
-- Soften profanity (no explicit swear words). No added explanations or notes.
+- Soften profanity (no explicit swear words). No added explanations or notes.{voice_rule}
 
 LINES:
 {lines}
@@ -635,10 +639,11 @@ Return ONLY valid JSON: {{"t": ["translation of line 1", "translation of line 2"
 
 
 def translate_clips(clips: list[dict], words: list[dict], mode: str, provider: str, key: str,
-                    tone: str, custom_model: str = "", context: str = "", on_progress=None) -> list[dict]:
+                    tone: str, custom_model: str = "", context: str = "", on_progress=None,
+                    for_voice: bool = False) -> list[dict]:
     for i, c in enumerate(clips):
         units = phrase_units(words, c["start"], c["end"], mode == "Shorts")
-        c["subs"] = translate_units(units, provider, key, tone, custom_model, context)
+        c["subs"] = translate_units(units, provider, key, tone, custom_model, context, for_voice)
         if on_progress:
             on_progress((i + 1) / len(clips))
     return clips
@@ -715,9 +720,77 @@ def write_ass(path: str, words: list[dict], start: float, end: float, W: int, H:
 # ======================================================================
 
 
+VOICES = {"Ardi (pria)": "id-ID-ArdiNeural", "Gadis (wanita)": "id-ID-GadisNeural"}
+VO_SPEED = {"Normal": "+0%", "Sedikit cepat": "+10%", "Cepat": "+20%"}
+
+
+def tts(text: str, voice: str, rate: str, path: str) -> str:
+    """Suara AI gratis (Microsoft Edge neural voice) lewat paket edge-tts."""
+    import edge_tts
+    last = None
+    for attempt in range(3):
+        try:
+            edge_tts.Communicate(text, VOICES.get(voice, voice), rate=rate).save_sync(path)
+            if os.path.exists(path) and os.path.getsize(path) > 300:
+                return path
+        except Exception as e:  # jaringan putus sesaat, coba lagi
+            last = e
+        time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError(f"Gagal membuat suara voice over: {last}")
+
+
+def tts_preview(voice: str, rate: str, wd: str) -> str:
+    path = os.path.join(wd, f"preview_{VOICES.get(voice, voice)}_{rate.strip('+%')}.mp3")
+    if not os.path.exists(path):
+        tts("Halo! Ini contoh suara voice over bahasa Indonesia untuk klip kamu. "
+            "Gimana, enak didengar, kan?", voice, rate, path)
+    return path
+
+
+def build_voiceover(subs: list[dict], start: float, end: float, voice: str, rate: str,
+                    wd: str, idx: int) -> str | None:
+    """Buat satu track suara Indonesia sepanjang klip; tiap kalimat ditaruh di waktu aslinya
+    dan dipercepat sedikit bila terjemahannya lebih panjang dari ucapan asli."""
+    dur = end - start
+    lines = [u for u in subs if u.get("id", "").strip() and u["end"] > start and u["start"] < end]
+    if not lines:
+        return None
+    paths = [os.path.join(wd, f"vo_{idx:02d}_{k:03d}.mp3") for k in range(len(lines))]
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        list(ex.map(lambda a: tts(a[0]["id"], voice, rate, a[1]), zip(lines, paths)))
+
+    parts, cursor = [], 0.0
+    for k, (u, p) in enumerate(zip(lines, paths)):
+        d = probe(p)["duration"]
+        place = max(u["start"] - start, cursor)
+        nxt = (lines[k + 1]["start"] - start) if k + 1 < len(lines) else dur
+        avail = max(nxt - place, 0.4)
+        tempo = min(max(d / avail, 1.0), 1.5)           # maks. 1,5x agar tetap jelas
+        if place + d / tempo > dur:                      # kalimat terakhir jangan sampai terpotong
+            tempo = min(max(d / max(dur - place, 0.4), tempo), 2.0)
+        parts.append((p, int(place * 1000), tempo))
+        cursor = place + d / tempo
+
+    out = os.path.join(wd, f"vo_{idx:02d}.wav")
+    cmd = ["ffmpeg", "-y", "-v", "error"]
+    for p, _, _ in parts:
+        cmd += ["-i", p]
+    fc = []
+    for i, (_, delay, tempo) in enumerate(parts):
+        f = f"[{i}:a]aresample=44100,aformat=channel_layouts=mono"
+        if tempo > 1.001:
+            f += f",atempo={tempo:.3f}"
+        fc.append(f + f",adelay={delay}:all=1[a{i}]")
+    fc.append("".join(f"[a{i}]" for i in range(len(parts))) +
+              f"amix=inputs={len(parts)}:duration=longest:normalize=0,apad,atrim=0:{dur:.3f}[out]")
+    cmd += ["-filter_complex", ";".join(fc), "-map", "[out]", "-ac", "1", "-ar", "44100", out]
+    run(cmd)
+    return out
+
+
 def render_clip(src: str, meta: dict, clip: dict, idx: int, wd: str, mode: str,
                 framing: str, captions: bool, upper: bool, color: str, show_hook: bool,
-                words: list[dict], sub_mode: str = "Bahasa asli") -> dict:
+                words: list[dict], sub_mode: str = "Bahasa asli", voiceover: dict | None = None) -> dict:
     start, end = clip["start"], clip["end"]
     dur = end - start
     iw, ih = meta["width"], meta["height"]
@@ -760,9 +833,25 @@ def render_clip(src: str, meta: dict, clip: dict, idx: int, wd: str, mode: str,
     chain += "[v]"
 
     out_name = f"{idx:02d}_{safe_name(clip.get('title', ''), 40)}.mp4"
-    cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-i", src, "-t", f"{dur:.3f}",
-           "-filter_complex", chain, "-map", "[v]"]
-    if meta["has_audio"]:
+    vo = None
+    if voiceover and clip.get("subs"):
+        vo = build_voiceover(clip["subs"], start, end, voiceover["voice"], voiceover["rate"], wd, idx)
+    cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", src]
+    if vo:
+        cmd += ["-i", vo]
+        orig = max(0.0, float(voiceover.get("orig_vol", 0.12)))
+        if meta["has_audio"] and orig > 0:
+            # suara asli dikecilkan jadi latar, voice over di depan
+            chain += (f";[0:a:0]aresample=44100,volume={orig:.2f}[bg];[1:a]volume=1.0[vo];"
+                      f"[bg][vo]amix=inputs=2:duration=first:normalize=0,"
+                      f"loudnorm=I=-14:TP=-1.5:LRA=11[aout]")
+        else:
+            chain += ";[1:a]loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+        cmd += ["-filter_complex", chain, "-map", "[v]", "-map", "[aout]",
+                "-c:a", "aac", "-b:a", "160k", "-ar", "44100"]
+    else:
+        cmd += ["-filter_complex", chain, "-map", "[v]"]
+    if meta["has_audio"] and not vo:
         cmd += ["-map", "0:a:0", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
                 "-c:a", "aac", "-b:a", "160k", "-ar", "44100"]
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p",
@@ -775,17 +864,20 @@ def render_clip(src: str, meta: dict, clip: dict, idx: int, wd: str, mode: str,
              "-i", os.path.join(wd, out_name), "-frames:v", "1", "-q:v", "3", thumb])
     except RuntimeError:
         thumb = ""
-    return {**clip, "file": os.path.join(wd, out_name), "thumb": thumb, "framing": used}
+    return {**clip, "file": os.path.join(wd, out_name), "thumb": thumb, "framing": used,
+            "voiceover": bool(vo)}
 
 
 def render_all(src, clips, wd, mode, framing, captions, upper, color, show_hook, words,
-               on_progress=None, workers: int = 2, sub_mode: str = "Bahasa asli") -> list[dict]:
+               on_progress=None, workers: int = 2, sub_mode: str = "Bahasa asli",
+               voiceover: dict | None = None) -> list[dict]:
     meta = probe(src)
     results: list = [None] * len(clips)
     errors = []
     with ThreadPoolExecutor(max_workers=workers) as ex:
         futs = {ex.submit(render_clip, src, meta, c, i + 1, wd, mode, framing, captions,
-                          upper, color, show_hook, words, sub_mode): i for i, c in enumerate(clips)}
+                          upper, color, show_hook, words, sub_mode, voiceover): i
+                for i, c in enumerate(clips)}
         for k, fut in enumerate(as_completed(futs), 1):
             i = futs[fut]
             try:
