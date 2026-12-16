@@ -111,22 +111,40 @@ def search(key, q, days, region, lang, duration, order, n):
     return sorted(rows, key=lambda r: r["score"], reverse=True)
 
 
+target = st.segmented_control(
+    "Sumber konten", ["🇮🇩 Indonesia", "🌍 Luar negeri → subtitle Indonesia"], key="target",
+    default="🌍 Luar negeri → subtitle Indonesia")
+foreign = target != "🇮🇩 Indonesia"
+if foreign:
+    st.info("Cari podcast/wawancara populer berbahasa Inggris. Tombol ✂️ Clip otomatis menyalakan "
+            "**subtitle terjemahan Indonesia**. Konten ini jarang ada versi Indonesianya, jadi persaingannya kecil.")
+    IDEAS = ["podcast", "interview", "business advice", "self improvement", "money mindset",
+             "funny podcast moments", "relationship advice", "AI technology", "football interview"]
+    pick = st.pills("Ide kata kunci", IDEAS, key="idea")
+    if pick and pick != st.session_state.get("last_idea"):
+        st.session_state["q"] = pick
+    st.session_state["last_idea"] = pick
+
 c1, c2 = st.columns([3, 1])
-q = c1.text_input("Topik / kata kunci", placeholder="mis. podcast bisnis, bola, kisah sukses, horor")
+q = c1.text_input("Topik / kata kunci", key="q",
+                  placeholder="mis. podcast, interview, business" if foreign else
+                  "mis. podcast bisnis, bola, kisah sukses, horor")
 period = c2.selectbox("Diupload dalam", ["24 jam", "3 hari", "7 hari", "30 hari"], index=2)
 c3, c4, c5 = st.columns(3)
-region = c3.selectbox("Negara", ["ID", "MY", "US", "GB", "IN", "PH"])
+regions = ["US", "GB", "CA", "AU", "IN"] if foreign else ["ID", "MY", "PH", "US", "GB"]
+region = c3.selectbox("Negara", regions, key=f"region_{foreign}")
 dur = c4.selectbox("Panjang video", ["long", "medium", "any"],
                    format_func={"long": "> 20 menit (podcast)", "medium": "4–20 menit", "any": "Semua"}.get)
 order = c5.selectbox("Urutkan pencarian", ["viewCount", "relevance", "date"],
                      format_func={"viewCount": "Views terbanyak", "relevance": "Relevan", "date": "Terbaru"}.get)
 
-if st.button("🔍 Cari", type="primary", use_container_width=True):
+if st.button("🔍 Cari", type="primary", width="stretch"):
     if not yt_key:
         st.error("Masukkan YouTube API key di sidebar.")
         st.stop()
     days = {"24 jam": 1, "3 hari": 3, "7 hari": 7, "30 hari": 30}[period]
-    lang = {"ID": "id", "MY": "ms"}.get(region, "en")
+    lang = {"ID": "id", "MY": "ms", "PH": "en"}.get(region, "en")
+    st.session_state.viral_foreign = foreign
     with st.spinner("Mencari & menghitung skor viral..."):
         try:
             st.session_state.viral = search(yt_key, q.strip(), days, region, lang, dur, order, 50)
@@ -143,7 +161,7 @@ if rows is not None:
         for col, r in zip(cols, rows[start:start + 3]):
             with col.container(border=True):
                 if r["thumb"]:
-                    st.image(r["thumb"], use_container_width=True)
+                    st.image(r["thumb"], width="stretch")
                 st.markdown(f"**{r['title']}**")
                 h = r["age_h"]
                 age = f"{int(h)} jam" if h < 48 else f"{int(h / 24)} hari"
@@ -156,9 +174,10 @@ if rows is not None:
                 if r["outlier"] >= 3:
                     st.markdown("`🚀 views jauh di atas jumlah subscriber`")
                 b1, b2 = st.columns(2)
-                b1.link_button("▶️ Tonton", r["url"], use_container_width=True)
-                if b2.button("✂️ Clip", key=f"c_{r['id']}", use_container_width=True):
+                b1.link_button("▶️ Tonton", r["url"], width="stretch")
+                if b2.button("✂️ Clip", key=f"c_{r['id']}", width="stretch"):
                     st.session_state["prefill_url"] = r["url"]
+                    st.session_state["prefill_foreign"] = st.session_state.get("viral_foreign", False)
                     st.switch_page("pages_app/clipper.py")
 
 st.caption("⚠️ Pastikan ada izin dari pemilik video sebelum mengunggah ulang klipnya. "
